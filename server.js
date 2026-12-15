@@ -8,6 +8,7 @@ const cors = require('cors')
 
 // Routes Import
 const authRoutes = require('./routes/auth.routes')
+const teamRoutes = require('./routes/team.routes')
 
 
 
@@ -24,7 +25,7 @@ app.use(morgan('dev'))
 
 // Routes
 app.use('/auth',authRoutes)
-
+app.use('/teams', teamRoutes)
 
 // connect to database and listen on Port 3000
 async function startServer() {
