@@ -1,0 +1,279 @@
+const express = require('express');
+const router = express.Router();
+const Team = require("../models/Team");
+const verifyToken = require("../middleware/verify-token");
+
+router.use(verifyToken)
+
+// Create Team
+router.post("/", async (req, res) => {
+    try {
+        const { name, description } = req.body
+        const userId = req.user._id;
+
+        const existingTeam = await Team.findOne({
+            members: userId
+        })
+
+        if (existingTeam) {
+            return res.status(400).json({
+                message: "You are already a member of a team."
+            })
+        }
+
+        const team = await Team.create({
+            name,
+            description,
+            max_members: 2,
+            members: [userId],
+            createdBy: userId
+        })
+
+        return res.status(201).json(team)
+
+    } catch (err) {
+        console.error(err)
+
+        if (err.code === 11000) {
+            return res.status(409).json({
+                message: "Team name already exists."
+            })
+        }
+
+        if (err.name === "ValidationError") {
+            return res.status(400).json({
+                message: err.message
+            })
+        }
+
+        return res.status(500).json({
+            message: "Internal Server Error"
+        })
+    }
+})
+
+// Get All Teams
+router.get("/", async (req, res) => {
+    try {
+        const teams = await Team.find().populate("members", "username").populate("createdBy", "username")
+        return res.status(200).json(teams)
+
+    } catch (err) {
+        console.error(err)
+
+        return res.status(500).json({
+            message: "Internal Server Error"
+        })
+    }
+})
+
+// Get My Team
+router.get("/my-team", async (req, res) => {
+    try {
+        const team = await Team.findOne({
+            members: req.user._id
+        }).populate("members", "username").populate("createdBy", "username");
+
+        if (!team) {
+            return res.status(404).json({
+                message: "You are not a member of any team."
+            });
+        }
+        return res.status(200).json(team);
+
+    } catch (err) {
+        console.error(err);
+
+        return res.status(500).json({
+            message: "Internal Server Error"
+        })
+    }
+})
+
+// Get Team Details
+router.get("/:teamId", async (req, res) => {
+    try {
+        const team = await Team.findById(req.params.teamId).populate("members", "username").populate("createdBy", "username")
+
+        if (!team) {
+            return res.status(404).json({
+                message: "Team not found."
+            })
+        }
+        return res.status(200).json(team)
+
+    } 
+    catch (err) {
+        console.error(err)
+        return res.status(500).json({
+            message: "Internal Server Error"
+        })
+    }
+})
+
+
+
+// Update Team
+router.put("/:teamId", async (req, res) => {
+    try {
+        const team = await Team.findById(req.params.teamId)
+
+        if (!team) {
+            return res.status(404).json({
+                message: "Team not found."
+            })
+        }
+
+        if (team.createdBy.toString() !== req.user._id) {
+            return res.status(403).json({
+                message: "Only the team creator can update the team."
+            })
+        }
+
+        team.name = req.body.name
+        team.description = req.body.description
+
+        await team.save()
+        return res.status(200).json(team)
+
+    } catch (err) {
+        console.error(err)
+
+        if (err.code === 11000) {
+            return res.status(409).json({
+                message: "Team name already exists."
+            })
+        }
+        if (err.name === "ValidationError") {
+            return res.status(400).json({
+                message: err.message
+            })
+        }
+        return res.status(500).json({
+            message: "Internal Server Error"
+        })
+    }
+})
+
+
+
+// Delete Team
+router.delete("/:teamId", async (req, res) => {
+    try {
+        const team = await Team.findById(req.params.teamId)
+
+        if (!team) {
+            return res.status(404).json({
+                message: "Team not found."
+            })
+        }
+
+        if (team.createdBy.toString() !== req.user._id) {
+            return res.status(403).json({
+                message: "Only the team creator can delete the team."
+            })
+        }
+
+        await Team.findByIdAndDelete(req.params.teamId)
+
+        return res.status(200).json({
+            message: "Team deleted successfully."
+        })
+
+    } 
+    catch (err) {
+        console.error(err)
+
+        return res.status(500).json({
+            message: "Internal Server Error"
+        })
+    }
+})
+
+
+// Join Team
+router.post("/:teamId/join", async (req, res) => {
+    try {
+        const userId = req.user._id
+
+        const existingTeam = await Team.findOne({
+            members: userId
+        })
+
+        if (existingTeam) {
+            return res.status(400).json({
+                message: "You are already a member of a team."
+            })
+        }
+
+        const team = await Team.findById(req.params.teamId)
+
+        if (!team) {
+            return res.status(404).json({
+                message: "Team not found."
+            })
+        }
+
+        if (team.members.length >= team.max_members) {
+            return res.status(400).json({
+                message: "Team is full."
+            })
+        }
+
+        team.members.push(userId)
+        await team.save()
+        return res.status(200).json(team)
+
+    } catch (err) {
+        console.error(err)
+
+        return res.status(500).json({
+            message: "Internal Server Error"
+        })
+    }
+})
+
+
+// Leave Team
+router.post("/:teamId/leave", async (req, res) => {
+    try {
+        const userId = req.user._id
+        const team = await Team.findById(req.params.teamId)
+
+        if (!team) {
+            return res.status(404).json({
+                message: "Team not found."
+            })
+        }
+
+        if (!team.members.includes(userId)) {
+            return res.status(400).json({
+                message: "You are not a member of this team."
+            })
+        }
+
+        if (team.createdBy.toString() === userId) {
+            return res.status(400).json({
+                message: "The team creator cannot leave the team."
+            })
+        }
+
+        team.members.pull(userId)
+        await team.save()
+
+        return res.status(200).json({
+            message: "You left the team successfully."
+        })
+
+    } 
+    
+    catch (err) {
+        console.error(err)
+        return res.status(500).json({
+            message: "Internal Server Error"
+        })
+    }
+})
+
+
+module.exports = router;
