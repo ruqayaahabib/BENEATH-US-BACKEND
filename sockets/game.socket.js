@@ -1,110 +1,25 @@
-const {
-    getPlayerRole
-} = require('../services/game-session.service');
-const solvedTeams = new Set();
-
-const correctSequence = [
-    'cross',
-    'skull',
-    'circleCross',
-    'triangle',
-    'crescent',
-    'diamond'
-];
-function gameSocket(io, socket, team) {
-    const playerRole = getPlayerRole(
-        team,
-        socket.user._id
-    );
-
-    if (!playerRole) return;
-
-    socket.playerRole = playerRole;
-
-    // Assign player role
-    socket.emit('game:role-assigned', {
-        playerRole: socket.playerRole,
-        teamId: socket.teamId
-    });
-
-    // Allow frontend to request its role
-    socket.on('game:get-role', (callback) => {
-        if (typeof callback === 'function') {
-            callback({
-                playerRole: socket.playerRole,
-                teamId: socket.teamId
-            });
-        }
-    });
-
-    // Receive and relay player movement
-    socket.on('player:move', (data) => {
-        if (!socket.teamId || !data) return;
-
-        const {
-            x,
-            y,
-            direction,
-            isMoving,
-            scene
-        } = data;
-
-        // Validate movement data
-        if (
-            !Number.isFinite(x) ||
-            !Number.isFinite(y) ||
-            !['up', 'down', 'left', 'right'].includes(direction) ||
-            typeof isMoving !== 'boolean' ||
-            typeof scene !== 'string'
-        ) {
-            return;
-        }
-
-        // Send movement to the teammate
-        socket.to(socket.teamId).emit('player:moved', {
-            playerRole: socket.playerRole,
-            x,
-            y,
-            direction,
-            isMoving,
-            scene
-        });
-    });
-// Validate terminal submission
-socket.on('graveyard:submit', (sequence, callback) => {
-    if (typeof callback !== 'function') return;
-
-    const isCorrect =
-        Array.isArray(sequence) &&
-        sequence.length === correctSequence.length &&
-        correctSequence.every(
-            (symbol, index) => symbol === sequence[index]
-        );
-
-    if (!isCorrect) {
-        callback({ success: false });
-        return;
-    }
-
-    solvedTeams.add(socket.teamId);
-
-    // Notify both players
-    io.to(socket.teamId).emit('graveyard:solved');
-
-    callback({ success: true });
-});
-
-// Retrieve existing puzzle state
-socket.on('graveyard:get-state', (callback) => {
-    if (typeof callback !== 'function') return;
-
-    callback({
-        isSolved: solvedTeams.has(socket.teamId)
-    });
-});
-    console.log(
-        `${socket.user.username} assigned as ${playerRole}`
-    );
-}
-
-module.exports = gameSocket;
+const {getPlayerRole}=require('../services/game-session.service');
+const Progress=require('../models/MultiplayerProgress');
+const sessions=new Map();
+const sequence=['cross','skull','circleCross','triangle','crescent','diamond'];
+const values=[0,3,6,9,4,8,11], targets=[8,5,7,6,4];
+const next={GameScene:'Hallway01Scene',Hallway01Scene:'LaboratoryScene',LaboratoryScene:'Hallway02Scene',Hallway02Scene:'blood'};
+function view(s,role){return {...s.data,scene:s.data.scene==='blood'?(role==='player1'?'BloodRoomAScene':'BloodRoomBScene'):s.data.scene};}
+async function load(id){if(!sessions.has(id)){sessions.set(id,(async()=>{const doc=await Progress.findOneAndUpdate({teamId:id},{$setOnInsert:{teamId:id}},{upsert:true,new:true,setDefaultsOnInsert:true});return {data:{scene:doc.scene,positions:doc.positions||{},graveyard:doc.graveyard,reaction:doc.reaction,laboratory:doc.laboratory},queue:Promise.resolve(),dirty:false,ready:{},sockets:{}};})().catch(e=>{sessions.delete(id);throw e;}));}return sessions.get(id);}
+function save(id,s){const snapshot=JSON.parse(JSON.stringify(s.data));s.dirty=false;const job=s.queue.catch(()=>{}).then(()=>Progress.updateOne({teamId:id},{$set:snapshot}));s.queue=job;job.catch(e=>{s.dirty=true;console.error(e);});return job;}
+async function gameSocket(io,socket,team){const role=getPlayerRole(team,socket.user._id);if(!role)return;const id=socket.teamId,s=await load(id);if(!socket.connected)return;socket.playerRole=role;s.sockets[role]=socket.id;delete s.ready[role];
+const active=()=>s.sockets[role]===socket.id;
+const broadcast=()=>{for(const r of ['player1','player2'])if(s.sockets[r])io.to(s.sockets[r]).emit('game:state',view(s,r));};
+const reply=(cb,data)=>{if(typeof cb==='function')cb(data);};
+const action=(name,fn)=>socket.on(name,async(data,cb)=>{if(!active())return;try{await fn(data,cb);}catch(e){console.error(e);reply(cb,{success:false,message:'SERVER ERROR'});}});
+socket.on('game:get-role',cb=>reply(cb,{playerRole:role,teamId:id,session:view(s,role)}));
+socket.on('game:get-state',cb=>reply(cb,view(s,role)));
+socket.on('graveyard:get-state',cb=>reply(cb,{isSolved:s.data.graveyard}));
+action('graveyard:submit',async(a,cb)=>{if(s.data.scene!=='GameScene'||!Array.isArray(a)||a.length!==6||!sequence.every((v,i)=>a[i]===v))return reply(cb,{success:false});s.data.graveyard=true;await save(id,s);io.to(id).emit('graveyard:solved');broadcast();reply(cb,{success:true});});
+action('lab:reaction',async(a,cb)=>{const n=s.data.reaction;if(s.data.scene!=='LaboratoryScene'||n>=5||a?.index!==n||!Array.isArray(a.ids)||a.ids.length!==2||a.ids.some(i=>!Number.isInteger(i)||i<1||i>6)||Math.abs(values[a.ids[0]]-values[a.ids[1]])!==targets[n])return reply(cb,{success:false,message:'REACTION FAILED',reaction:n});s.data.reaction++;await save(id,s);broadcast();reply(cb,{success:true,reaction:s.data.reaction,message:'REACTION SUCCESSFUL'});});
+action('lab:password',async(a,cb)=>{if(s.data.scene!=='LaboratoryScene'||s.data.reaction!==5||typeof a!=='string'||a.trim().toUpperCase()!=='BEAST')return reply(cb,{success:false});s.data.laboratory=true;await save(id,s);broadcast();reply(cb,{success:true});});
+socket.on('player:move',a=>{if(!active()||!a||a.scene!==s.data.scene||!Number.isFinite(a.x)||!Number.isFinite(a.y)||!['up','down','left','right'].includes(a.direction)||typeof a.isMoving!=='boolean')return;s.data.positions[role]={...a};s.dirty=true;socket.to(id).emit('player:moved',{...a,playerRole:role});});
+action('game:ready',async(a,cb)=>{if(!a||a.scene!==s.data.scene||!next[a.scene])return reply(cb,{success:false});s.ready[role]=a.ready===true;if(!s.ready.player1||!s.ready.player2||!s.sockets.player1||!s.sockets.player2)return reply(cb,{success:true});if(a.scene==='GameScene'&&!s.data.graveyard||a.scene==='LaboratoryScene'&&!s.data.laboratory)return reply(cb,{success:false});s.data.scene=next[a.scene];s.data.positions={};s.ready={};await save(id,s);broadcast();reply(cb,{success:true});});
+const timer=setInterval(()=>{if(s.dirty)save(id,s);},2000);socket.on('disconnect',()=>{clearInterval(timer);if(active()){delete s.sockets[role];delete s.ready[role];}if(s.dirty)save(id,s);});
+socket.emit('game:role-assigned',{playerRole:role,teamId:id,session:view(s,role)});}
+module.exports=gameSocket;

@@ -66,7 +66,7 @@ io.on('connection', async (socket) => {
         await socket.join(roomId)
         socket.teamId = roomId
         chatSocket(io, socket)
-        gameSocket(io, socket, team)
+        await gameSocket(io, socket, team)
         console.log(`${socket.user.username} joined room: ${roomId}`)
 
     } catch (err) {
