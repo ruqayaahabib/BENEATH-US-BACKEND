@@ -1,4 +1,5 @@
 const Team = require('../models/Team')
+const gameSocket = require('./game.socket')
 
 function chatSocket(io, socket) {
     socket.on('send-message', async (message, callback) => {
@@ -19,6 +20,10 @@ function chatSocket(io, socket) {
 
             if (!team || !socket.connected) return
 
+            if (await gameSocket.isChatBlocked(socket.teamId)) {
+                if (typeof callback === 'function') callback({success:false,message:'CHAT DISABLED DURING BLOOD TRIAL'});
+                return;
+            }
             const newMessage = {
                 senderId: socket.user._id,
                 sender: socket.user.username,
