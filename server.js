@@ -10,6 +10,7 @@ const { Server } = require('socket.io')
 const verifySocketToken = require('./middleware/verify-socket-token')
 const Team = require('./models/Team')
 const chatSocket = require('./sockets/chat.socket')
+const gameSocket = require('./sockets/game.socket')
 
 // Routes Import
 const authRoutes = require('./routes/auth.routes')
@@ -65,6 +66,7 @@ io.on('connection', async (socket) => {
         await socket.join(roomId)
         socket.teamId = roomId
         chatSocket(io, socket)
+        gameSocket(io, socket, team)
         console.log(`${socket.user.username} joined room: ${roomId}`)
 
     } catch (err) {
