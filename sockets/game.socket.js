@@ -14,9 +14,11 @@ function clearChat(io, teamId) {
 
 const sequence=['cross','skull','circleCross','triangle','crescent','diamond'];
 const values=[0,3,6,9,4,8,11], targets=[8,5,7,6,4];
-const next={GameScene:'Hallway01Scene',Hallway01Scene:'LaboratoryScene',LaboratoryScene:'Hallway02Scene',Hallway02Scene:'blood'};
-function view(s,role){const {blood:secret,...publicData}=s.data;return {...publicData,scene:s.data.scene==='blood'?(role==='player1'?'BloodRoomAScene':'BloodRoomBScene'):s.data.scene};}
-async function load(id){if(!sessions.has(id)){sessions.set(id,(async()=>{const doc=await Progress.findOneAndUpdate({teamId:id},{$setOnInsert:{teamId:id}},{upsert:true,new:true,setDefaultsOnInsert:true});return {data:{scene:doc.scene,positions:doc.positions||{},graveyard:doc.graveyard,reaction:doc.reaction,laboratory:doc.laboratory,blood:doc.blood||null},queue:Promise.resolve(),dirty:false,ready:{},sockets:{}};})().catch(e=>{sessions.delete(id);throw e;}));}return sessions.get(id);}
+const next={GameScene:'Hallway01Scene',Hallway01Scene:'LaboratoryScene',LaboratoryScene:'Hallway02Scene',Hallway02Scene:'blood',blood:'Hallway03Scene',Hallway03Scene:'MazeScene'};
+const newMaze=(attempt=0)=>({realKeyId:1+Math.floor(Math.random()*2),holders:{1:null,2:null},used:{1:false,2:false},survivor:null,elevatorOpen:false,escaped:false,caught:null,attempt});
+const mazeView=m=>m&&{holders:m.holders,used:m.used,survivor:m.survivor,elevatorOpen:m.elevatorOpen,escaped:m.escaped,caught:m.caught,attempt:m.attempt};
+function view(s,role){const {blood:secret,maze,...publicData}=s.data;return {...publicData,maze:mazeView(maze),scene:s.data.scene==='blood'?(role==='player1'?'BloodRoomAScene':'BloodRoomBScene'):s.data.scene};}
+async function load(id){if(!sessions.has(id)){sessions.set(id,(async()=>{const doc=await Progress.findOneAndUpdate({teamId:id},{$setOnInsert:{teamId:id}},{upsert:true,new:true,setDefaultsOnInsert:true});return {data:{scene:doc.scene,positions:doc.positions||{},graveyard:doc.graveyard,reaction:doc.reaction,laboratory:doc.laboratory,blood:doc.blood||null,maze:doc.maze||null},queue:Promise.resolve(),dirty:false,ready:{},sockets:{}};})().catch(e=>{sessions.delete(id);throw e;}));}return sessions.get(id);}
 function save(id,s){const snapshot=JSON.parse(JSON.stringify(s.data));s.dirty=false;const job=s.queue.catch(()=>{}).then(()=>Progress.updateOne({teamId:id},{$set:snapshot}));s.queue=job;job.catch(e=>{s.dirty=true;console.error(e);});return job;}
 async function gameSocket(io,socket,team){const role=getPlayerRole(team,socket.user._id);if(!role)return;const id=socket.teamId,s=await load(id);if(!socket.connected)return;socket.playerRole=role;s.sockets[role]=socket.id;delete s.ready[role];
 const active=()=>s.sockets[role]===socket.id;
@@ -30,7 +32,7 @@ action('graveyard:submit',async(a,cb)=>{if(s.data.scene!=='GameScene'||!Array.is
 action('lab:reaction',async(a,cb)=>{const n=s.data.reaction;if(s.data.scene!=='LaboratoryScene'||n>=5||a?.index!==n||!Array.isArray(a.ids)||a.ids.length!==2||a.ids.some(i=>!Number.isInteger(i)||i<1||i>6)||Math.abs(values[a.ids[0]]-values[a.ids[1]])!==targets[n])return reply(cb,{success:false,message:'REACTION FAILED',reaction:n});s.data.reaction++;await save(id,s);broadcast();reply(cb,{success:true,reaction:s.data.reaction,message:'REACTION SUCCESSFUL'});});
 action('lab:password',async(a,cb)=>{if(s.data.scene!=='LaboratoryScene'||s.data.reaction!==5||typeof a!=='string'||a.trim().toUpperCase()!=='BEAST')return reply(cb,{success:false});s.data.laboratory=true;await save(id,s);broadcast();reply(cb,{success:true});});
 socket.on('player:move',a=>{if(!active()||!a||a.scene!==s.data.scene||!Number.isFinite(a.x)||!Number.isFinite(a.y)||!['up','down','left','right'].includes(a.direction)||typeof a.isMoving!=='boolean')return;s.data.positions[role]={...a};s.dirty=true;socket.to(id).emit('player:moved',{...a,playerRole:role});});
-action('game:ready',async(a,cb)=>{if(!a||a.scene!==s.data.scene||!next[a.scene])return reply(cb,{success:false});s.ready[role]=a.ready===true;if(!s.ready.player1||!s.ready.player2||!s.sockets.player1||!s.sockets.player2)return reply(cb,{success:true});if(a.scene==='GameScene'&&!s.data.graveyard||a.scene==='LaboratoryScene'&&!s.data.laboratory)return reply(cb,{success:false});s.data.scene=next[a.scene];s.data.positions={};s.ready={};await save(id,s);broadcast();reply(cb,{success:true});});
+action('game:ready',async(a,cb)=>{if(!a||a.scene!==s.data.scene||!next[a.scene])return reply(cb,{success:false});s.ready[role]=a.ready===true;if(!s.ready.player1||!s.ready.player2||!s.sockets.player1||!s.sockets.player2)return reply(cb,{success:true});if(a.scene==='GameScene'&&!s.data.graveyard||a.scene==='LaboratoryScene'&&!s.data.laboratory||a.scene==='blood'&&s.data.blood?.status!=='won')return reply(cb,{success:false});s.data.scene=next[a.scene];s.data.positions={};s.ready={};await save(id,s);broadcast();reply(cb,{success:true});});
 const bloodView=()=>s.data.scene==='blood'&&s.data.blood?blood.view(s.data.blood,role):null;
 
 const publishBlood = () => {
@@ -50,6 +52,15 @@ const publishBlood = () => {
 
 socket.on('blood:get',cb=>{if(active())reply(cb,bloodView());});
 for(const type of ['ready','decision','next'])action('blood:'+type,async(a,cb)=>{if(s.data.scene!=='blood')return reply(cb,{success:false});if(!s.data.blood)s.data.blood=blood.create();const expired=blood.expire(s.data.blood);const success=!expired&&blood.act(s.data.blood,role,type,a,s.sockets);if(success||expired)await save(id,s);publishBlood();reply(cb,{success,view:bloodView()});});
+
+const mazeAction=(name,fn)=>action('maze:'+name,async(a,cb)=>{if(s.data.scene!=='MazeScene')return reply(cb,{success:false});if(!s.data.maze)s.data.maze=newMaze();const success=fn(s.data.maze,a)!==false;if(success){await save(id,s);broadcast();}reply(cb,{success});});
+mazeAction('pickup',(m,a)=>{const k=a?.keyId;if(m.caught||m.escaped||![1,2].includes(k)||m.holders[k]||[1,2].some(i=>m.holders[i]===role))return false;m.holders[k]=role;});
+mazeAction('insert',m=>{const k=[1,2].find(i=>m.holders[i]===role&&!m.used[i]);if(m.caught||m.survivor||!k)return false;m.used[k]=true;if(k===m.realKeyId)m.survivor=role;});
+mazeAction('open-elevator',m=>{if(m.caught||m.survivor!==role)return false;m.elevatorOpen=true;});
+mazeAction('escape',m=>{if(m.caught||m.escaped||m.survivor!==role||!m.elevatorOpen)return false;m.escaped=true;});
+mazeAction('caught',(m,a)=>{if(role!=='player1'||m.caught||m.escaped||!['player1','player2'].includes(a?.victim))return false;m.caught=a.victim;});
+mazeAction('retry',m=>{if(!m.caught)return false;s.data.maze=newMaze(m.attempt+1);s.data.positions={};});
+socket.on('maze:creature',a=>{if(!active()||role!=='player1'||s.data.scene!=='MazeScene'||!a||!Number.isFinite(a.x)||!Number.isFinite(a.y))return;socket.to(id).emit('maze:creature',a);});
 
 // Check if the trial ended while players were disconnected
 if (s.data.scene === 'blood' && s.data.blood) {
