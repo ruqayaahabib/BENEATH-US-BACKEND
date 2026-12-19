@@ -26,6 +26,9 @@ const io = new Server(server, {
     }
 })
 
+// Make Socket.IO available in routes
+app.set('io', io)
+
 // Middleware
 app.use(
     cors({

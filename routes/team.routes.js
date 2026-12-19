@@ -176,6 +176,12 @@ router.delete("/:teamId", async (req, res) => {
 
         await Team.findByIdAndDelete(req.params.teamId)
 
+        // Disconnect all players from the deleted team room
+        const io = req.app.get('io')
+
+        io.to(team._id.toString()).emit('chat-unavailable')
+        io.in(team._id.toString()).disconnectSockets(true)
+
         return res.status(200).json({
             message: "Team deleted successfully."
         })
@@ -260,6 +266,17 @@ router.post("/:teamId/leave", async (req, res) => {
 
         team.members.pull(userId)
         await team.save()
+
+        // Disconnect the player from the old team room
+        const io = req.app.get('io')
+        const sockets = await io.in(team._id.toString()).fetchSockets()
+
+        for (const playerSocket of sockets) {
+            if (playerSocket.user._id.toString() === userId.toString()) {
+                playerSocket.emit('chat-unavailable')
+                playerSocket.disconnect(true)
+            }
+        }
 
         return res.status(200).json({
             message: "You left the team successfully."
