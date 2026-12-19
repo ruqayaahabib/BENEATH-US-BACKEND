@@ -58,6 +58,7 @@ io.on('connection', async (socket) => {
         })
         if (!team) {
             console.log('Player has no team:', socket.user.username)
+            socket.emit('chat-unavailable')
             return
         }
         if (!socket.connected) return
@@ -66,11 +67,14 @@ io.on('connection', async (socket) => {
         await socket.join(roomId)
         socket.teamId = roomId
         chatSocket(io, socket)
+        // Notify the player that the chat room is ready
+        socket.emit('chat-ready')
         await gameSocket(io, socket, team)
         console.log(`${socket.user.username} joined room: ${roomId}`)
 
     } catch (err) {
         console.log('Error joining team room:', err.message)
+        socket.emit('chat-unavailable')
     }
 
 })
