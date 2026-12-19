@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const Team = require("../models/Team");
 const verifyToken = require("../middleware/verifytoken");
+const chatHistory = require('../services/chat-history.service')
 
 router.use(verifyToken)
 
@@ -176,8 +177,14 @@ router.delete("/:teamId", async (req, res) => {
 
         await Team.findByIdAndDelete(req.params.teamId)
 
+        // Clear saved chat messages
+        chatHistory.delete(team._id.toString())
+
         // Disconnect all players from the deleted team room
         const io = req.app.get('io')
+
+        // Notify players to clear their chat
+        io.to(team._id.toString()).emit('chat-cleared')
 
         io.to(team._id.toString()).emit('chat-unavailable')
         io.in(team._id.toString()).disconnectSockets(true)
@@ -266,6 +273,12 @@ router.post("/:teamId/leave", async (req, res) => {
 
         team.members.pull(userId)
         await team.save()
+
+        // Clear chat history when team membership changes
+        chatHistory.delete(team._id.toString())
+
+        // Notify connected players to clear their chat
+        req.app.get('io').to(team._id.toString()).emit('chat-cleared')
 
         // Disconnect the player from the old team room
         const io = req.app.get('io')
