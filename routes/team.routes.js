@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const Team = require("../models/Team");
-const verifyToken = require("../middleware/verifytoken");
+const verifyToken = require("../middleware/verifyToken");
 const chatHistory = require('../services/chat-history.service')
 
 router.use(verifyToken)
