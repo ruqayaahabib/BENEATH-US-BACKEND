@@ -16,7 +16,7 @@ const sequence=['cross','skull','circleCross','triangle','crescent','diamond'];
 const values=[0,3,6,9,4,8,11], targets=[8,5,7,6,4];
 const next={GameScene:'Hallway01Scene',Hallway01Scene:'LaboratoryScene',LaboratoryScene:'Hallway02Scene',Hallway02Scene:'blood',blood:'Hallway03Scene',Hallway03Scene:'MazeScene'};
 const newMaze=(attempt=0)=>({realKeyId:1+Math.floor(Math.random()*2),holders:{1:null,2:null},used:{1:false,2:false},survivor:null,elevatorOpen:false,escaped:false,caught:null,attempt});
-const mazeView=m=>m&&{holders:m.holders,used:m.used,survivor:m.survivor,elevatorOpen:m.elevatorOpen,escaped:m.escaped,caught:m.caught,attempt:m.attempt};
+const mazeView=m=>m&&{holders:m.holders,used:m.used,survivor:m.survivor,elevatorOpen:m.elevatorOpen,escaped:m.escaped,caught:m.caught,attempt:m.attempt,radio:m.radio||0};
 function view(s,role){const {blood:secret,maze,...publicData}=s.data;return {...publicData,maze:mazeView(maze),scene:s.data.scene==='blood'?(role==='player1'?'BloodRoomAScene':'BloodRoomBScene'):s.data.scene};}
 async function load(id){if(!sessions.has(id)){sessions.set(id,(async()=>{const doc=await Progress.findOneAndUpdate({teamId:id},{$setOnInsert:{teamId:id}},{upsert:true,new:true,setDefaultsOnInsert:true});return {data:{scene:doc.scene,positions:doc.positions||{},graveyard:doc.graveyard,reaction:doc.reaction,laboratory:doc.laboratory,blood:doc.blood||null,maze:doc.maze||null},queue:Promise.resolve(),dirty:false,ready:{},sockets:{}};})().catch(e=>{sessions.delete(id);throw e;}));}return sessions.get(id);}
 function save(id,s){const snapshot=JSON.parse(JSON.stringify(s.data));s.dirty=false;const job=s.queue.catch(()=>{}).then(()=>Progress.updateOne({teamId:id},{$set:snapshot}));s.queue=job;job.catch(e=>{s.dirty=true;console.error(e);});return job;}
@@ -59,6 +59,7 @@ mazeAction('insert',m=>{const k=[1,2].find(i=>m.holders[i]===role&&!m.used[i]);i
 mazeAction('open-elevator',m=>{if(m.caught||m.survivor!==role)return false;m.elevatorOpen=true;});
 mazeAction('escape',m=>{if(m.caught||m.escaped||m.survivor!==role||!m.elevatorOpen)return false;m.escaped=true;});
 mazeAction('caught',(m,a)=>{if(role!=='player1'||m.caught||m.escaped||!['player1','player2'].includes(a?.victim))return false;m.caught=a.victim;});
+mazeAction('radio',m=>{m.radio=(m.radio||0)+1;});
 mazeAction('retry',m=>{if(!m.caught)return false;s.data.maze=newMaze(m.attempt+1);s.data.positions={};});
 socket.on('maze:creature',a=>{if(!active()||role!=='player1'||s.data.scene!=='MazeScene'||!a||!Number.isFinite(a.x)||!Number.isFinite(a.y))return;socket.to(id).emit('maze:creature',a);});
 
