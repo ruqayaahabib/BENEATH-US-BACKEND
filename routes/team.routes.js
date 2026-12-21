@@ -3,6 +3,7 @@ const router = express.Router();
 const Team = require("../models/Team");
 const verifyToken = require("../middleware/verifyToken");
 const chatHistory = require('../services/chat-history.service')
+const Progress = require('../models/MultiplayerProgress');
 
 router.use(verifyToken)
 
@@ -90,6 +91,71 @@ router.get("/my-team", async (req, res) => {
         })
     }
 })
+
+// Get My Team Progress
+router.get('/my-team/progress', async (req, res) => {
+    try {
+        const team = await Team.findOne({
+            members: req.user._id
+        });
+
+        if (!team) {
+            return res.status(404).json({
+                message: 'You are not a member of any team.'
+            });
+        }
+
+        const progress = await Progress.findOne({
+            teamId: team._id
+        });
+
+        const levels = {
+            GameScene: 1,
+            Hallway01Scene: 2,
+            LaboratoryScene: 2,
+            Hallway02Scene: 3,
+            blood: 3,
+            Hallway03Scene: 4,
+            MazeScene: 4
+        };
+
+        const roomsCleared = [
+            progress?.graveyard,
+            progress?.laboratory,
+            progress?.blood?.status === 'won',
+            progress?.maze?.escaped
+        ].filter(Boolean).length;
+
+        const started = Boolean(
+            progress?.started ||
+            progress?.exited ||
+            roomsCleared ||
+            progress?.timer ||
+            Object.keys(progress?.positions || {}).length ||
+            (progress && progress.scene !== 'GameScene')
+        );
+
+        return res.status(200).json({
+            roomsCleared,
+            totalRooms: 4,
+            currentLevel: started
+                ? levels[progress.scene] ?? 1
+                : null,
+            escapes: Math.max(
+                progress?.escapes ?? 0,
+                progress?.maze?.escaped ? 1 : 0
+            )
+        });
+
+    } catch (err) {
+        console.error(err);
+
+        return res.status(500).json({
+            message: 'Unable to load game progress.'
+        });
+    }
+});
+
 
 // Get Team Details
 router.get("/:teamId", async (req, res) => {
