@@ -78,6 +78,9 @@ function view(s, role) {
 
     return {
         ...publicData,
+        gameActive: Object.entries(s.entered).some(
+            ([r, socketId]) => s.sockets[r] === socketId
+        ) && !s.data.exited,
         paused: s.paused,
         bothPaused: isGamePaused(s),
         maze: mazeView(maze),
@@ -126,15 +129,31 @@ async function load(id) {
                     laboratory: doc.laboratory,
                     blood: doc.blood || null,
                     maze: doc.maze || null,
+                    escapes: Math.max(
+                        doc.escapes ?? 0,
+                        doc.maze?.escaped ? 1 : 0
+                    ),
                     timer: doc.timer || null,
-                    exited: doc.exited || false
+                    exited: doc.exited || false,
+                    started: Boolean(
+                        doc.started ||
+                        doc.exited ||
+                        doc.scene !== 'GameScene' ||
+                        doc.timer ||
+                        doc.graveyard ||
+                        doc.reaction ||
+                        doc.laboratory ||
+                        doc.blood ||
+                        doc.maze ||
+                        Object.keys(doc.positions || {}).length
+                    )
                 },
 
                 queue: Promise.resolve(),
                 dirty: false,
                 ready: {},
                 sockets: {},
-
+                entered: {},
                 paused: {
                     player1: sharedPaused,
                     player2: sharedPaused
@@ -214,10 +233,17 @@ async function gameSocket(io, socket, team) {
 
             if (!active()) return;
 
-            if (s.data.exited && name !== 'game:exit') {
+            if ( s.data.exited && name !== 'game:exit' && name !== 'game:enter') {
                 return reply(cb, {
                     success: false,
                     message: 'GAME EXITED'
+                });
+            }
+
+            if (name !== 'game:enter' && s.entered[role] !== socket.id) {
+                return reply(cb, {
+                    success: false,
+                    message: 'ENTER GAME FIRST'
                 });
             }
 
@@ -225,7 +251,8 @@ async function gameSocket(io, socket, team) {
             if (
                 isGamePaused(s) &&
                 name !== 'game:pause' &&
-                name !== 'game:exit'
+                name !== 'game:exit' &&
+                name !== 'game:enter'
             ) {
                 return reply(cb, {
                     success: false,
@@ -361,6 +388,7 @@ async function gameSocket(io, socket, team) {
 
         if (
             !active() ||
+            s.entered[role] !== socket.id ||
             s.data.exited ||
             isGamePaused(s) ||
             !a ||
@@ -579,6 +607,85 @@ async function gameSocket(io, socket, team) {
         }
     };
 
+    // Start or continue a game
+    action('game:enter', async (a, cb) => {
+
+        const mode = a?.mode;
+
+        if (!['new', 'continue'].includes(mode)) {
+            return reply(cb, {
+                success: false,
+                message: 'Invalid game mode.'
+            });
+        }
+
+        if (team.members.length < (team.max_members ?? 2)) {
+            return reply(cb, {
+                success: false,
+                message: 'Your team needs two players.'
+            });
+        }
+
+        const hasActiveGame = Object.entries(s.entered).some(
+            ([r, socketId]) => s.sockets[r] === socketId
+        );
+
+        // Only the first player determines the game mode
+
+        if (!hasActiveGame) {
+
+            if (mode === 'new') {
+
+                Object.assign(s.data, {
+                    scene: 'GameScene',
+                    positions: {},
+                    graveyard: false,
+                    reaction: 0,
+                    laboratory: false,
+                    blood: null,
+                    maze: null,
+                    timer: null,
+                    started: true,
+                    exited: false
+                });
+
+                s.ready = {};
+                s.entered = {};
+                setSharedPause(s, false);
+
+            } else {
+
+                if (!s.data.started) {
+                    return reply(cb, {
+                        success: false,
+                        message: 'No saved game found.'
+                    });
+                }
+
+                if (s.data.exited) {
+                    setSharedPause(s, false);
+                }
+
+                s.data.exited = false;
+            }
+        }
+
+        s.entered[role] = socket.id;
+
+        updateTimerPause();
+        updateBloodPause();
+
+        await save(id, s);
+
+        broadcast();
+        publishBlood();
+
+        reply(cb, {
+            success: true,
+            session: view(s, role)
+        });
+    });
+
     // Pause or resume both players
 
     action('game:pause', async (a, cb) => {
@@ -645,6 +752,7 @@ async function gameSocket(io, socket, team) {
         setSharedPause(s, false);
 
         s.ready = {};
+        s.entered = {};
 
         updateTimerPause();
         updateBloodPause();
@@ -946,6 +1054,7 @@ async function gameSocket(io, socket, team) {
         ) return false;
 
         m.escaped = true;
+        s.data.escapes += 1;
     });
 
     mazeAction('caught', (m, a) => {
@@ -981,6 +1090,7 @@ async function gameSocket(io, socket, team) {
 
         if (
             !active() ||
+            s.entered[role] !== socket.id ||
             s.data.exited ||
             isGamePaused(s) ||
             role !== 'player1' ||
@@ -1057,6 +1167,7 @@ async function gameSocket(io, socket, team) {
 
             delete s.sockets[role];
             delete s.ready[role];
+            delete s.entered[role];
 
             updateTimerPause();
             updateBloodPause();

@@ -51,6 +51,14 @@ const schema = new mongoose.Schema({
     exited: {
         type: Boolean,
         default: false
+    }, 
+    started: {
+        type: Boolean,
+        default: false
+    },
+    escapes: {
+        type: Number,
+        default: 0
     }
 
 }, { timestamps: true });
