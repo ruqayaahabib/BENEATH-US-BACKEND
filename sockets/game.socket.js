@@ -6,9 +6,8 @@ const chatHistory = require('../services/chat-history.service');
 const sessions = new Map();
 
 function clearChat(io, teamId) {
-    if (chatHistory.delete(teamId)) {
-        io.to(teamId).emit('chat-cleared');
-    }
+    chatHistory.delete(teamId);
+    io.to(teamId).emit('chat-cleared');
 }
 
 const sequence = [
@@ -475,7 +474,7 @@ async function gameSocket(io, socket, team) {
             !s.data.blood
         ) return;
 
-        if (s.data.blood.status === 'lost') {
+        if (s.data.blood.status === 'lost' && chatHistory.has(id)) {
             clearChat(io, id);
         }
 
@@ -573,6 +572,7 @@ async function gameSocket(io, socket, team) {
 
             if (now >= t.endsAt) {
                 t.expired = true;
+                clearChat(io, id);
                 return;
             }
 
@@ -652,6 +652,7 @@ async function gameSocket(io, socket, team) {
                 s.ready = {};
                 s.entered = {};
                 setSharedPause(s, false);
+                clearChat(io, id);
 
             } else {
 
@@ -936,6 +937,7 @@ async function gameSocket(io, socket, team) {
         ) return;
 
         t.expired = true;
+        clearChat(io, id);
 
         save(id, s);
 
@@ -1055,6 +1057,7 @@ async function gameSocket(io, socket, team) {
 
         m.escaped = true;
         s.data.escapes += 1;
+        clearChat(io, id);
     });
 
     mazeAction('caught', (m, a) => {
@@ -1067,6 +1070,7 @@ async function gameSocket(io, socket, team) {
         ) return false;
 
         m.caught = a.victim;
+        clearChat(io, id);
     });
 
     mazeAction('radio', m => {
