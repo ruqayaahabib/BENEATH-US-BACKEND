@@ -71,7 +71,11 @@ function setSharedPause(s, paused) {
     s.paused.player1 = paused;
     s.paused.player2 = paused;
 }
-
+function isOpeningActive(s) {
+    return s.data.scene === 'GameScene' &&
+        s.data.opening &&
+        (!s.data.opening.player1 || !s.data.opening.player2);
+}
 function view(s, role) {
     const { blood: secret, maze, ...publicData } = s.data;
 
@@ -123,6 +127,7 @@ async function load(id) {
                 data: {
                     scene: doc.scene,
                     positions: doc.positions || {},
+                    opening: doc.opening || null,
                     graveyard: doc.graveyard,
                     reaction: doc.reaction,
                     laboratory: doc.laboratory,
@@ -174,7 +179,7 @@ function save(id, s) {
 
     s.dirty = false;
 
-    const job = s.queue.catch(() => {}).then(() =>
+    const job = s.queue.catch(() => { }).then(() =>
         Progress.updateOne(
             { teamId: id },
             { $set: snapshot }
@@ -232,7 +237,7 @@ async function gameSocket(io, socket, team) {
 
             if (!active()) return;
 
-            if ( s.data.exited && name !== 'game:exit' && name !== 'game:enter') {
+            if (s.data.exited && name !== 'game:exit' && name !== 'game:enter') {
                 return reply(cb, {
                     success: false,
                     message: 'GAME EXITED'
@@ -380,7 +385,24 @@ async function gameSocket(io, socket, team) {
             success: true
         });
     });
+    action('opening:done', async (a, cb) => {
 
+        if (!isOpeningActive(s)) {
+            return reply(cb, {
+                success: true
+            });
+        }
+
+        s.data.opening[role] = true;
+
+        await save(id, s);
+
+        broadcast();
+
+        reply(cb, {
+            success: true
+        });
+    });
     // Player movement
 
     socket.on('player:move', a => {
@@ -390,6 +412,7 @@ async function gameSocket(io, socket, team) {
             s.entered[role] !== socket.id ||
             s.data.exited ||
             isGamePaused(s) ||
+            isOpeningActive(s) ||
             !a ||
             a.scene !== s.data.scene ||
             !Number.isFinite(a.x) ||
@@ -639,6 +662,10 @@ async function gameSocket(io, socket, team) {
                 Object.assign(s.data, {
                     scene: 'GameScene',
                     positions: {},
+                    opening: {
+                        player1: false,
+                        player2: false
+                    },
                     graveyard: false,
                     reaction: 0,
                     laboratory: false,
