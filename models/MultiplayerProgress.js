@@ -17,6 +17,10 @@ const schema = new mongoose.Schema({
         type: mongoose.Schema.Types.Mixed,
         default: () => ({})
     },
+    opening: {
+        type: mongoose.Schema.Types.Mixed,
+        default: null
+    },
 
     graveyard: {
         type: Boolean,
@@ -51,7 +55,7 @@ const schema = new mongoose.Schema({
     exited: {
         type: Boolean,
         default: false
-    }, 
+    },
     started: {
         type: Boolean,
         default: false
